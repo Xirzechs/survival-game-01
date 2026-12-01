@@ -3,7 +3,8 @@
 // autopilot both drive.
 import {
   WORLD, DAY_LENGTH, DAY_END, DUSK_END, PLAYER, COSTS, YIELDS,
-  FIRE_LIGHT, FIRE_WARMTH, TORCH_LIGHT, TORCH_TIME, WOLF, ALPHA, STAMINA,
+  FIRE_LIGHT, FIRE_WARMTH, TORCH_LIGHT, TORCH_TIME, WOLF, ALPHA, BEAR, RAIN,
+  AXE_DAMAGE, AXE_GATHER_TIME, STAMINA,
   POND, FISH_TIME, FISH_FOOD, TRAP_DAMAGE, TRAP_RADIUS, LANTERN_LIGHT,
   HUNGER_DRAIN, HUNGER_DRAIN_FIRE, STARVE_DAMAGE, BERRY_FOOD, BERRY_HEAL,
   NODE_COUNTS, NODE_RESPAWN,
@@ -35,7 +36,23 @@ export function phaseOf(state) {
 /** Nights the survivor has lived through. */
 export function scoreOf(state) {
   return state.nights * 100 + state.gathered * 2 + state.built * 25
-    + state.wolvesBeaten * 15 + state.alphaBeaten * ALPHA.score;
+    + state.wolvesBeaten * 15 + state.alphaBeaten * ALPHA.score
+    + state.bearBeaten * BEAR.score;
+}
+
+/** The fire's safe-light radius right now — rain shrinks it. */
+export function fireLightOf(state) {
+  return FIRE_LIGHT * (1 - (1 - RAIN.fireLightMult) * state.rain);
+}
+
+/** Axe damage right now — a stone axe hits harder than the starting hatchet. */
+export function axeDamageOf(state) {
+  return state.axeUpgraded ? AXE_DAMAGE : PLAYER.attackDamage;
+}
+
+/** Harvest time right now — a stone axe gathers faster. */
+export function gatherTimeOf(state) {
+  return state.axeUpgraded ? AXE_GATHER_TIME : PLAYER.gatherTime;
 }
 
 /** A floating "+15" that rises and fades above the world. */
@@ -82,6 +99,15 @@ export function createWorld(seed) {
     traps: [],
     lanterns: [],
     wolves: [],
+    bears: [],
+    rain: 0, // rain intensity right now, 0..1 (fades in at dusk)
+    rainTarget: 0, // whether the coming night rains, decided at each dawn
+    bearSpawned: false,
+    bearBeaten: 0,
+    axeUpgraded: false,
+    hintGather: false,
+    hintEat: false,
+    hintWolf: false,
     floaters: [],
     shake: 0,
     gathered: 0,
@@ -176,6 +202,28 @@ function spawnWolf(state, alpha) {
   });
 }
 
+/** One bear at the world's edge, lumbering in for the night. */
+function spawnBear(state) {
+  const rng = makeRng((state.seed * 7919 + 977 + Math.floor(state.time * 7)) >>> 0);
+  const p = state.player;
+  let x;
+  let y;
+  let guard = 0;
+  do {
+    const edge = int(rng, 0, 3);
+    if (edge === 0) { x = range(rng, 60, WORLD.width - 60); y = 60; }
+    else if (edge === 1) { x = range(rng, 60, WORLD.width - 60); y = WORLD.height - 60; }
+    else if (edge === 2) { x = 60; y = range(rng, 60, WORLD.height - 60); }
+    else { x = WORLD.width - 60; y = range(rng, 60, WORLD.height - 60); }
+    guard += 1;
+  } while (Math.hypot(x - p.x, y - p.y) < 520 && guard < 20);
+  state.bears.push({
+    x, y, hp: BEAR.hp, attackCd: 0, speed: BEAR.speed, damage: BEAR.damage,
+    attackRange: BEAR.attackRange, attackCooldown: BEAR.attackCooldown,
+    phase: rng() * Math.PI * 2,
+  });
+}
+
 /** Distance to the nearest lantern light. */
 export function nearestLantern(state, x, y) {
   let bestD = Infinity;
@@ -213,8 +261,23 @@ export function stepWorld(state, input, dt) {
     state.nights += 1;
     state.hadNight = false;
     state.alphaSpawned = false;
+    state.bearSpawned = false;
+    state.bears.length = 0; // at dawn the bear melts back into the trees
+    // Decide the coming night's weather, deterministically from the seed:
+    // from the second night on, about 45% of nights rain.
+    const rainRng = makeRng((state.seed * 7919 + state.nights * 131) >>> 0);
+    state.rainTarget = state.nights >= 1 && rainRng() < 0.45 ? 1 : 0;
+    if (state.rainTarget > 0) pushMessage(state, 'Clouds gather — rain is coming tonight.');
     pushMessage(state, `Dawn of day ${state.nights + 1} — you survived the night.`);
     pushFloater(state, p.x, p.y - 40, `+${100}  Night survived!`, '#ffd94d');
+  }
+  // --- rain: fades in through dusk, holds all night, clears by day ---
+  if (phase === PHASE_DUSK) {
+    state.rain = state.rainTarget * ((cycleOf(state) - DAY_END) / (DUSK_END - DAY_END));
+  } else if (phase === PHASE_NIGHT) {
+    state.rain = state.rainTarget;
+  } else {
+    state.rain = Math.max(0, state.rain - dt * 0.3);
   }
   if (phase === PHASE_DUSK && before < DUSK_END && cycleOf(state) >= DUSK_END) {
     pushMessage(state, 'Night falls — the wolves are coming.');
@@ -246,6 +309,10 @@ export function stepWorld(state, input, dt) {
   const nearFire = nearestFire(state, p.x, p.y) < FIRE_WARMTH;
   const inShelter = nearestShelter(state, p.x, p.y) < 70;
   p.hunger = Math.max(0, p.hunger - (nearFire ? HUNGER_DRAIN_FIRE : HUNGER_DRAIN) * dt);
+  if (p.hunger < 50 && !state.hintEat) {
+    state.hintEat = true;
+    pushMessage(state, 'Press F to eat a berry.');
+  }
   if (p.hunger <= 0) p.hp -= STARVE_DAMAGE * dt;
   if (phase === PHASE_NIGHT && nearFire) p.hp = Math.min(PLAYER.maxHp, p.hp + 1.5 * dt);
   if (phase === PHASE_NIGHT && inShelter) p.hp = Math.min(PLAYER.maxHp, p.hp + 3 * dt);
@@ -300,14 +367,25 @@ export function stepWorld(state, input, dt) {
     pushMessage(state, 'Lantern hung — its light never goes out.');
     pushFloater(state, p.x, p.y - 40, 'Lantern hung!', '#9fd8ff');
   }
+  if (input.build === 'axe' && !state.axeUpgraded && canAfford(state, COSTS.axe)) {
+    payCost(state, COSTS.axe);
+    state.axeUpgraded = true;
+    state.built += 1;
+    pushMessage(state, 'Stone axe — harder swings, faster gathering.');
+    pushFloater(state, p.x, p.y - 40, 'Stone axe!', '#c8ccd2');
+  }
 
   // --- gathering: hold E beside a node and the harvest fills up ---
   const near = nearestNode(state, null);
+  if (near && near.dist < PLAYER.gatherRange && !state.hintGather) {
+    state.hintGather = true;
+    pushMessage(state, 'Hold E to gather wood.');
+  }
   if (input.gather && near && near.dist < PLAYER.gatherRange && near.node.amount > 0) {
     if (state.gather.node !== near.node) state.gather = { node: near.node, progress: 0 };
     state.gather.progress += dt;
     near.node.shake = 0.12;
-    if (state.gather.progress >= PLAYER.gatherTime) {
+    if (state.gather.progress >= gatherTimeOf(state)) {
       const gain = YIELDS[near.node.kind];
       for (const [item, n] of Object.entries(gain)) state.inv[item] += n;
       state.gathered += Object.values(gain).reduce((a, b) => a + b, 0);
@@ -346,21 +424,36 @@ export function stepWorld(state, input, dt) {
   if (input.attack && state.attackCooldown <= 0) {
     state.attackCooldown = PLAYER.attackCooldown;
     p.swing = 0.22;
+    const dmg = axeDamageOf(state);
     for (const wolf of state.wolves) {
       const d = Math.hypot(wolf.x - p.x, wolf.y - p.y);
       if (d < PLAYER.attackRange) {
-        wolf.hp -= PLAYER.attackDamage;
+        wolf.hp -= dmg;
         wolf.x += ((wolf.x - p.x) / (d || 1)) * 46;
         wolf.y += ((wolf.y - p.y) / (d || 1)) * 46;
+      }
+    }
+    for (const bear of state.bears) {
+      const d = Math.hypot(bear.x - p.x, bear.y - p.y);
+      if (d < PLAYER.attackRange) {
+        bear.hp -= dmg;
+        bear.x += ((bear.x - p.x) / (d || 1)) * 46;
+        bear.y += ((bear.y - p.y) / (d || 1)) * 46;
       }
     }
   }
 
   // --- wolves: spawn at night, more and faster each night; from the second
   // night on, the first wolf of the night is the alpha — bigger, harder, and
-  // worth a bonus when driven off. ---
+  // worth a bonus when driven off. From the third night on, a bear lumbers
+  // in too — it ignores the firelight entirely, but it is slow enough to kite. ---
   if (phase === PHASE_NIGHT) {
     state.spawnTimer -= dt;
+    if (state.nights >= 2 && !state.bearSpawned) {
+      state.bearSpawned = true;
+      spawnBear(state);
+      pushMessage(state, 'Something big moves in the trees — a BEAR.');
+    }
     const maxWolves = Math.min(3 + state.nights, 8);
     if (state.spawnTimer <= 0 && state.wolves.length < maxWolves) {
       const alpha = !state.alphaSpawned && state.nights >= 1;
@@ -368,6 +461,10 @@ export function stepWorld(state, input, dt) {
       if (alpha) {
         state.alphaSpawned = true;
         pushMessage(state, 'The ALPHA wolf hunts tonight — bigger, faster, meaner.');
+      }
+      if (!state.hintWolf) {
+        state.hintWolf = true;
+        pushMessage(state, 'A wolf! Swing with Space or click.');
       }
       state.spawnTimer = Math.max(5, 9 - state.nights);
     }
@@ -392,6 +489,8 @@ export function stepWorld(state, input, dt) {
     const dLantern = nearestLantern(state, wolf.x, wolf.y);
     const dPlayer = Math.hypot(wolf.x - p.x, wolf.y - p.y);
     const torchLit = p.torchTime > 0 && dPlayer < TORCH_LIGHT;
+    const fireLight = fireLightOf(state);
+    const wolfSpeed = wolf.speed * (1 - (1 - RAIN.wolfSpeedMult) * state.rain);
     // A spike trap springs when a wolf steps on it — one wolf, one trap.
     for (let t = state.traps.length - 1; t >= 0; t -= 1) {
       const trap = state.traps[t];
@@ -407,22 +506,22 @@ export function stepWorld(state, input, dt) {
         break;
       }
     }
-    if (dFire < FIRE_LIGHT * 0.92 || dLantern < LANTERN_LIGHT * 0.92 || torchLit) {
+    if (dFire < fireLight * 0.92 || dLantern < LANTERN_LIGHT * 0.92 || torchLit) {
       // Circle the edge of the light, waiting — never step into it.
-      const cx = dFire < FIRE_LIGHT && state.fires.length > 0 ? state.fires[0].x
+      const cx = dFire < fireLight && state.fires.length > 0 ? state.fires[0].x
         : dLantern < LANTERN_LIGHT && state.lanterns.length > 0 ? state.lanterns[0].x : p.x;
-      const cy = dFire < FIRE_LIGHT && state.fires.length > 0 ? state.fires[0].y
+      const cy = dFire < fireLight && state.fires.length > 0 ? state.fires[0].y
         : dLantern < LANTERN_LIGHT && state.lanterns.length > 0 ? state.lanterns[0].y : p.y;
       const ang = Math.atan2(wolf.y - cy, wolf.x - cx) + wolf.circleDir * dt * 0.9;
-      const r = dFire < FIRE_LIGHT ? FIRE_LIGHT * 0.98
+      const r = dFire < fireLight ? fireLight * 0.98
         : dLantern < LANTERN_LIGHT ? LANTERN_LIGHT * 0.98 : TORCH_LIGHT * 0.98;
       wolf.x = cx + Math.cos(ang) * r;
       wolf.y = cy + Math.sin(ang) * r;
     } else {
       const dx = (p.x - wolf.x) / (dPlayer || 1);
       const dy = (p.y - wolf.y) / (dPlayer || 1);
-      wolf.x += dx * wolf.speed * dt;
-      wolf.y += dy * wolf.speed * dt;
+      wolf.x += dx * wolfSpeed * dt;
+      wolf.y += dy * wolfSpeed * dt;
     }
     if (dPlayer < wolf.attackRange && wolf.attackCd <= 0) {
       wolf.attackCd = wolf.attackCooldown;
@@ -430,6 +529,50 @@ export function stepWorld(state, input, dt) {
       p.hurt = 0.4;
       state.shake = 0.5;
       pushMessage(state, wolf.alpha ? 'The alpha bites hard!' : 'A wolf bit you!');
+    }
+  }
+
+  // --- bears: one per night from the third night on. A bear ignores the
+  // firelight and lumbers straight at the survivor — slow enough to kite,
+  // and worth wild honey when driven off. ---
+  for (let i = state.bears.length - 1; i >= 0; i -= 1) {
+    const bear = state.bears[i];
+    if (bear.hp <= 0) {
+      state.bears.splice(i, 1);
+      state.bearBeaten += 1;
+      state.inv.berry += 3;
+      pushMessage(state, 'The bear is driven off — wild honey! +3 berries.');
+      pushFloater(state, bear.x, bear.y - 40, `+${BEAR.score}  Bear driven off!`, '#e8a34c');
+      continue;
+    }
+    bear.attackCd = Math.max(0, bear.attackCd - dt);
+    const dPlayer = Math.hypot(bear.x - p.x, bear.y - p.y);
+    // A spike trap springs when a bear steps on it — one bear, one trap.
+    for (let t = state.traps.length - 1; t >= 0; t -= 1) {
+      const trap = state.traps[t];
+      if (trap.armed && Math.hypot(bear.x - trap.x, bear.y - trap.y) < TRAP_RADIUS) {
+        trap.armed = false;
+        state.traps.splice(t, 1);
+        bear.hp -= TRAP_DAMAGE;
+        const kd = Math.hypot(bear.x - trap.x, bear.y - trap.y) || 1;
+        bear.x += ((bear.x - trap.x) / kd) * 60;
+        bear.y += ((bear.y - trap.y) / kd) * 60;
+        pushFloater(state, trap.x, trap.y - 26, `-${TRAP_DAMAGE}  Trap!`, '#ff7a6b');
+        pushMessage(state, 'A spike trap springs — the bear roars and reels back.');
+        break;
+      }
+    }
+    // No circling: the bear walks through the light, straight at the survivor.
+    const dx = (p.x - bear.x) / (dPlayer || 1);
+    const dy = (p.y - bear.y) / (dPlayer || 1);
+    bear.x += dx * bear.speed * dt;
+    bear.y += dy * bear.speed * dt;
+    if (dPlayer < bear.attackRange && bear.attackCd <= 0) {
+      bear.attackCd = bear.attackCooldown;
+      p.hp -= bear.damage;
+      p.hurt = 0.4;
+      state.shake = 0.7;
+      pushMessage(state, 'The bear swipes you!');
     }
   }
 

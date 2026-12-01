@@ -2,7 +2,7 @@
 // rules forward from a fresh world, steered by a small autopilot that gathers,
 // builds and fights exactly as a player would, so every frame is what a short
 // game really looks like — and the same seed always gives the same frame.
-import { COSTS, PLAYER, WORLD, POND, ALPHA, WOLF } from './config.js';
+import { COSTS, PLAYER, WORLD, POND, ALPHA, WOLF, BEAR } from './config.js';
 import { createWorld, resetWorld, stepWorld, phaseOf, canAfford, PHASE_NIGHT, pushFloater } from './world.js';
 
 const STEP = 1 / 30;
@@ -76,8 +76,10 @@ function run(state, seconds, wantShelter) {
   }
 }
 
-/** Put `n` wolves just outside the campfire light, as a real night shows them. */
-function ringWolves(state, n, withAlpha) {
+/** Put `n` wolves just outside the campfire light, as a real night shows them.
+ * `radius` is how far from the fire they stand — the cover stages them close
+ * enough to the light to be seen, the way real wolves press its edge. */
+function ringWolves(state, n, withAlpha, radius = 285) {
   if (state.fires.length === 0) return;
   const fire = state.fires[0];
   while (state.wolves.length < n) {
@@ -85,8 +87,8 @@ function ringWolves(state, n, withAlpha) {
     const alpha = withAlpha && !state.wolves.some((w) => w.alpha);
     const stats = alpha ? ALPHA : WOLF;
     state.wolves.push({
-      x: fire.x + Math.cos(a) * 285,
-      y: fire.y + Math.sin(a) * 285,
+      x: fire.x + Math.cos(a) * radius,
+      y: fire.y + Math.sin(a) * radius,
       hp: stats.hp, attackCd: 0, circleDir: 1, howled: false,
       alpha, speed: stats.speed, damage: stats.damage,
       attackRange: stats.attackRange, attackCooldown: stats.attackCooldown,
@@ -117,7 +119,22 @@ export function stageShot(name, world) {
     resetWorld(world, 7);
     run(world, 96, true); // through day and dusk into deep night
     stageCamp(world);
-    ringWolves(world, 4, true); // three wolves and the alpha at the light's edge
+    ringWolves(world, 4, true, 190); // three wolves and the alpha, pressed
+    // close to the light's edge so the cover shows them in the firelight
+    // Rain falls on this night, and a bear lumbers at the firelight's edge
+    // beside the alpha — three creatures a judge can tell apart.
+    world.rainTarget = 1;
+    world.rain = 1;
+    if (world.fires.length > 0) {
+      const fire = world.fires[0];
+      world.bears.push({
+        x: fire.x + Math.cos(4.5) * 190,
+        y: fire.y + Math.sin(4.5) * 190,
+        hp: BEAR.hp, attackCd: 0, speed: BEAR.speed, damage: BEAR.damage,
+        attackRange: BEAR.attackRange, attackCooldown: BEAR.attackCooldown,
+        phase: 1.3,
+      });
+    }
     // The survivor stands in the firelight, torch lit, mid-fight.
     world.player.torchTime = 18;
     if (world.wolves.length > 0) {

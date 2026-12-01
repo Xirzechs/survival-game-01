@@ -24,7 +24,15 @@ function particlesFor(seed) {
       s: range(rng, 0.8, 2.2), v: range(rng, 6, 18), ph: range(rng, 0, Math.PI * 2),
     });
   }
-  const out = { leaves, fireflies };
+  // Rain streaks: seeded positions, falling fast and slanted by the wind.
+  const rain = [];
+  for (let i = 0; i < 130; i += 1) {
+    rain.push({
+      x: range(rng, 0, WORLD.width), y: range(rng, 0, WORLD.height),
+      len: range(rng, 14, 26), v: range(rng, 520, 780), ph: range(rng, 0, Math.PI * 2),
+    });
+  }
+  const out = { leaves, fireflies, rain };
   cache.set(seed, out);
   return out;
 }
@@ -79,5 +87,36 @@ export function drawSmoke(ctx, x, y, time) {
     ctx.beginPath();
     ctx.arc(sx, sy, 3 + t * 7, 0, Math.PI * 2);
     ctx.fill();
+  }
+}
+
+/**
+ * Rain over the clearing: slanted streaks falling fast, with splash rings
+ * where they land. Positions come from the world's seed, so a staged scene
+ * shows the same rain every time; `intensity` is 0..1.
+ */
+export function drawRain(ctx, seed, cam, view, time, intensity) {
+  if (intensity <= 0) return;
+  const p = particlesFor(seed);
+  const spanX = view.width + 60;
+  const spanY = view.height + 60;
+  ctx.lineWidth = 1.4;
+  for (let i = 0; i < p.rain.length; i += 1) {
+    const d = p.rain[i];
+    const sx = (((d.x + time * 90 - cam.x) % spanX) + spanX) % spanX - 30;
+    const sy = (((d.y + time * d.v - cam.y) % spanY) + spanY) % spanY - 30;
+    ctx.strokeStyle = `rgba(180,200,230,${(0.34 * intensity).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx - 4, sy + d.len);
+    ctx.stroke();
+    // Every sixth drop lands with a splash ring on the ground.
+    if (i % 6 === 0) {
+      const t = (time * 1.3 + d.ph) % 1;
+      ctx.strokeStyle = `rgba(190,210,240,${(0.3 * intensity * (1 - t)).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(sx - 4, sy + d.len + 4, 2 + t * 7, 1 + t * 3, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
 }

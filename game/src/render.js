@@ -1,10 +1,10 @@
 // Emberfall: everything the eye sees, drawn in code — no images, no fonts from
 // the network. The world, the light of the campfire, the wolves' eyes and the
 // HUD all come out of these functions.
-import { WORLD, VIEW, FIRE_LIGHT, TORCH_LIGHT, LANTERN_LIGHT, PLAYER, COSTS, POND, STAMINA } from './config.js';
+import { WORLD, VIEW, FIRE_LIGHT, TORCH_LIGHT, LANTERN_LIGHT, PLAYER, COSTS, POND, STAMINA, BEAR } from './config.js';
 import { makeRng, range } from './random.js';
-import { cycleOf, phaseOf, scoreOf, PHASE_DAY, PHASE_DUSK, PHASE_NIGHT } from './world.js';
-import { drawParticles, drawSmoke, drawFireflies } from './particles.js';
+import { cycleOf, phaseOf, scoreOf, fireLightOf, gatherTimeOf, PHASE_DAY, PHASE_DUSK, PHASE_NIGHT } from './world.js';
+import { drawParticles, drawSmoke, drawFireflies, drawRain } from './particles.js';
 import { objectiveOf } from './objectives.js';
 
 // ---- palette helpers -------------------------------------------------------
@@ -354,17 +354,18 @@ function drawBush(ctx, node, cam) {
   }
 }
 
-function drawFire(ctx, fire, cam, time) {
+function drawFire(ctx, fire, cam, time, state) {
   const x = fire.x - cam.x;
   const y = fire.y - cam.y;
-  // Warm halo on the ground, breathing with the flame.
+  const light = fireLightOf(state);
+  // Warm halo on the ground, breathing with the flame — rain shrinks it.
   const pulse = 1 + Math.sin(time * 7) * 0.05 + Math.sin(time * 13) * 0.03;
-  const glow = ctx.createRadialGradient(x, y, 8, x, y, FIRE_LIGHT * 0.78 * pulse);
+  const glow = ctx.createRadialGradient(x, y, 8, x, y, light * 0.78 * pulse);
   glow.addColorStop(0, 'rgba(255,170,60,0.4)');
   glow.addColorStop(0.55, 'rgba(255,140,40,0.16)');
   glow.addColorStop(1, 'rgba(255,170,60,0)');
   ctx.fillStyle = glow;
-  ctx.fillRect(x - FIRE_LIGHT, y - FIRE_LIGHT, FIRE_LIGHT * 2, FIRE_LIGHT * 2);
+  ctx.fillRect(x - light, y - light, light * 2, light * 2);
   // Stone ring and crossed logs.
   ctx.fillStyle = '#7d838a';
   for (let i = 0; i < 7; i += 1) {
@@ -585,6 +586,83 @@ function drawWolf(ctx, wolf, state, cam, time) {
   }
 }
 
+function drawBear(ctx, bear, state, cam, time) {
+  const x = bear.x - cam.x;
+  const y = bear.y - cam.y;
+  const facing = state.player.x >= bear.x ? 1 : -1;
+  const lumber = Math.sin(time * 3 + (bear.phase || 0));
+  const fur = '#5a3d24';
+  const furDark = '#3e2a18';
+  ctx.save();
+  ctx.translate(x, y + lumber * 1.5);
+  ctx.scale(facing, 1);
+  // The bulk: a big brown body with a shoulder hump, nothing like a wolf.
+  ctx.fillStyle = fur;
+  ctx.beginPath();
+  ctx.ellipse(0, -6, 42, 26, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(-6, -26, 20, 0, Math.PI * 2);
+  ctx.fill();
+  // Head, snout and small round ears.
+  ctx.beginPath();
+  ctx.arc(36, -24, 15, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#7a5a34';
+  ctx.beginPath();
+  ctx.ellipse(48, -18, 10, 7, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#2a1a0c';
+  ctx.beginPath();
+  ctx.arc(56, -19, 3.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = furDark;
+  ctx.beginPath();
+  ctx.arc(28, -36, 6, 0, Math.PI * 2);
+  ctx.arc(40, -38, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#8a6a44';
+  ctx.beginPath();
+  ctx.arc(28, -36, 2.6, 0, Math.PI * 2);
+  ctx.arc(40, -38, 2.6, 0, Math.PI * 2);
+  ctx.fill();
+  // Legs, heavy and slow, with pale claws.
+  ctx.strokeStyle = furDark;
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.moveTo(-24, 12);
+  ctx.lineTo(-24 + lumber * 4, 26);
+  ctx.moveTo(-8, 14);
+  ctx.lineTo(-8 - lumber * 4, 28);
+  ctx.moveTo(16, 14);
+  ctx.lineTo(16 - lumber * 4, 28);
+  ctx.moveTo(30, 12);
+  ctx.lineTo(30 + lumber * 4, 26);
+  ctx.stroke();
+  ctx.strokeStyle = '#d8cbb0';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-24 + lumber * 4 - 4, 26);
+  ctx.lineTo(-24 + lumber * 4 - 7, 31);
+  ctx.moveTo(30 + lumber * 4 + 2, 26);
+  ctx.lineTo(30 + lumber * 4 + 5, 31);
+  ctx.stroke();
+  // Eyes: small and amber, watching the survivor.
+  ctx.fillStyle = '#ffb02e';
+  ctx.beginPath();
+  ctx.arc(34, -27, 2.4, 0, Math.PI * 2);
+  ctx.arc(41, -26, 2.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  // Health pips after a hit.
+  if (bear.hp < BEAR.hp) {
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(x - 24, y - 56, 48, 6);
+    ctx.fillStyle = '#e8a34c';
+    ctx.fillRect(x - 24, y - 56, 48 * (bear.hp / BEAR.hp), 6);
+  }
+}
+
 function drawPlayer(ctx, state, cam, time) {
   const p = state.player;
   const x = p.x - cam.x;
@@ -654,7 +732,8 @@ function drawPlayer(ctx, state, cam, time) {
   ctx.moveTo(0, 0);
   ctx.lineTo(p.facing * 14, -14);
   ctx.stroke();
-  ctx.fillStyle = '#c8ccd2';
+  // A stone axe has a grey head; the starting hatchet is bright silver.
+  ctx.fillStyle = state.axeUpgraded ? '#8a8f96' : '#c8ccd2';
   ctx.beginPath();
   ctx.moveTo(p.facing * 14, -14);
   ctx.lineTo(p.facing * 22, -10);
@@ -689,7 +768,7 @@ function drawPlayer(ctx, state, cam, time) {
 let lightCanvas = null;
 function drawNight(ctx, state, cam, view) {
   const { day, dusk } = lightOf(state);
-  const dark = Math.max(0, 1 - day * 1.15) * 0.66 + dusk * 0.1;
+  const dark = Math.min(0.92, Math.max(0, 1 - day * 1.15) * 0.66 + dusk * 0.1 + state.rain * 0.08);
   if (dark <= 0.02) return;
   if (!lightCanvas) lightCanvas = document.createElement('canvas');
   if (lightCanvas.width !== view.width || lightCanvas.height !== view.height) {
@@ -712,7 +791,7 @@ function drawNight(ctx, state, cam, view) {
     lc.arc(sx, sy, r, 0, Math.PI * 2);
     lc.fill();
   };
-  for (const fire of state.fires) hole(fire.x - cam.x, fire.y - cam.y, FIRE_LIGHT);
+  for (const fire of state.fires) hole(fire.x - cam.x, fire.y - cam.y, fireLightOf(state));
   for (const lamp of state.lanterns) hole(lamp.x - cam.x, lamp.y - 26 - cam.y, LANTERN_LIGHT);
   if (state.player.torchTime > 0) hole(state.player.x - cam.x, state.player.y - cam.y, TORCH_LIGHT);
   hole(state.player.x - cam.x, state.player.y - cam.y, 90);
@@ -840,9 +919,9 @@ function drawHud(ctx, state, ui, view) {
   // Build menu.
   if (ui.buildMenu) {
     const bx = view.width / 2 - 210;
-    const by = view.height - 216;
+    const by = view.height - 240;
     ctx.fillStyle = 'rgba(8,12,10,0.78)';
-    rr(ctx, bx, by, 420, 148, 10);
+    rr(ctx, bx, by, 420, 172, 10);
     ctx.fill();
     ctx.strokeStyle = 'rgba(255,217,77,0.6)';
     ctx.lineWidth = 1.5;
@@ -850,11 +929,12 @@ function drawHud(ctx, state, ui, view) {
     ctx.fillStyle = '#ffd94d';
     ctx.font = 'bold 15px Georgia, serif';
     ctx.textAlign = 'left';
-    ctx.fillText('BUILD  —  press 1–4, B to close', bx + 16, by + 22);
+    ctx.fillText('BUILD  —  press 1–5, B to close', bx + 16, by + 22);
     const fireOk = state.inv.wood >= COSTS.fire.wood && state.inv.stone >= COSTS.fire.stone;
     const shelOk = state.inv.wood >= COSTS.shelter.wood;
     const trapOk = state.inv.wood >= COSTS.trap.wood && state.inv.stone >= COSTS.trap.stone;
     const lantOk = state.inv.wood >= COSTS.lantern.wood && state.inv.stone >= COSTS.lantern.stone;
+    const axeOk = !state.axeUpgraded && state.inv.wood >= COSTS.axe.wood && state.inv.stone >= COSTS.axe.stone;
     ctx.font = '14px Georgia, serif';
     ctx.fillStyle = fireOk ? '#fff' : '#ff9a9a';
     ctx.fillText(`[1] Campfire — ${COSTS.fire.wood} wood, ${COSTS.fire.stone} stone  ${fireOk ? '✓' : '✗'}`, bx + 16, by + 48);
@@ -864,9 +944,11 @@ function drawHud(ctx, state, ui, view) {
     ctx.fillText(`[3] Spike trap — ${COSTS.trap.wood} wood, ${COSTS.trap.stone} stone  ${trapOk ? '✓' : '✗'}`, bx + 16, by + 96);
     ctx.fillStyle = lantOk ? '#fff' : '#ff9a9a';
     ctx.fillText(`[4] Lantern — ${COSTS.lantern.wood} wood, ${COSTS.lantern.stone} stone  ${lantOk ? '✓' : '✗'}`, bx + 16, by + 120);
+    ctx.fillStyle = state.axeUpgraded ? '#9fd8ff' : axeOk ? '#fff' : '#ff9a9a';
+    ctx.fillText(`[5] Stone axe — ${COSTS.axe.wood} wood, ${COSTS.axe.stone} stone  ${state.axeUpgraded ? 'owned ✓' : axeOk ? '✓' : '✗'}`, bx + 16, by + 144);
     ctx.fillStyle = 'rgba(255,255,255,0.7)';
     ctx.font = '12px Georgia, serif';
-    ctx.fillText('Firelight and lanterns keep wolves away · traps wound them · shelter heals', bx + 16, by + 140);
+    ctx.fillText('Firelight and lanterns keep wolves away · traps wound them · shelter heals', bx + 16, by + 164);
   } else {
     ctx.fillStyle = 'rgba(8,12,10,0.55)';
     rr(ctx, view.width / 2 - 210, view.height - 40, 420, 26, 8);
@@ -901,7 +983,7 @@ function drawHud(ctx, state, ui, view) {
     ctx.stroke();
     ctx.strokeStyle = '#ffd94d';
     ctx.beginPath();
-    ctx.arc(sx, sy, 12, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (state.gather.progress / 0.55));
+    ctx.arc(sx, sy, 12, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (state.gather.progress / gatherTimeOf(state)));
     ctx.stroke();
   }
   // Fishing progress ring over the survivor at the pond's shore.
@@ -951,7 +1033,7 @@ function drawTitle(ctx, state, view, best) {
     'Alone in a pine clearing, with night coming and wolves in the trees.',
     'Gather wood, stone and berries by day — fish the pond when hunger bites.',
     'Build a campfire before dark: its light is the only thing wolves will not cross.',
-    'Raise a shelter to heal, set spike traps, hang lanterns — and beware the alpha.',
+    'Raise a shelter to heal, set traps, hang lanterns — beware the alpha. From night 3, a bear lumbers through the firelight itself.',
   ];
   lines.forEach((l, i) => ctx.fillText(l, view.width / 2, 268 + i * 26));
   // Controls, two neat columns.
@@ -967,7 +1049,7 @@ function drawTitle(ctx, state, view, best) {
   ctx.fillText('HOW TO PLAY', view.width / 2 - 310, 434);
   ctx.fillStyle = 'rgba(255,255,255,0.92)';
   ctx.fillText('WASD / arrows — move      Shift — sprint      E — gather / fish', view.width / 2 - 310, 460);
-  ctx.fillText('B — build (1 fire · 2 shelter · 3 trap · 4 lantern)', view.width / 2 - 310, 484);
+  ctx.fillText('B — build (1 fire · 2 shelter · 3 trap · 4 lantern · 5 stone axe)', view.width / 2 - 310, 484);
   ctx.fillText('Space / click — swing axe      F — eat      T — torch      P — pause', view.width / 2 - 310, 508);
   ctx.fillStyle = '#ffd94d';
   ctx.font = 'bold 20px Georgia, serif';
@@ -1118,14 +1200,16 @@ export function render(ctx, state, ui, view) {
   for (const s of state.shelters) draws.push({ y: s.y, fn: () => drawShelter(ctx, s, cam) });
   for (const t of state.traps) draws.push({ y: t.y, fn: () => drawTrap(ctx, t, cam) });
   for (const l of state.lanterns) draws.push({ y: l.y, fn: () => drawLantern(ctx, l, cam, ui.time) });
-  for (const fire of state.fires) draws.push({ y: fire.y, fn: () => drawFire(ctx, fire, cam, ui.time) });
+  for (const fire of state.fires) draws.push({ y: fire.y, fn: () => drawFire(ctx, fire, cam, ui.time, state) });
   for (const wolf of state.wolves) draws.push({ y: wolf.y, fn: () => drawWolf(ctx, wolf, state, cam, ui.time) });
+  for (const bear of state.bears) draws.push({ y: bear.y, fn: () => drawBear(ctx, bear, state, cam, ui.time) });
   draws.push({ y: state.player.y, fn: () => drawPlayer(ctx, state, cam, ui.time) });
   draws.sort((a, b) => a.y - b.y);
   for (const d of draws) d.fn();
   drawNight(ctx, state, cam, view);
   drawMoon(ctx, view, day);
   if (day < 0.6) drawFireflies(ctx, state.seed, cam, view, ui.time);
+  if (state.rain > 0) drawRain(ctx, state.seed, cam, view, ui.time, state.rain);
   drawFloaters(ctx, state, cam);
   ctx.restore();
   // Vignette.

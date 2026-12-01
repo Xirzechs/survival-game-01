@@ -25,6 +25,15 @@ export const COSTS = {
   torch: { wood: 1 },
   trap: { wood: 3, stone: 1 },
   lantern: { wood: 2, stone: 2 },
+  axe: { wood: 2, stone: 2 },
+};
+
+export const AXE_DAMAGE = 40; // a stone axe swings harder than the starting hatchet
+export const AXE_GATHER_TIME = 0.4; // and harvests faster, too
+
+export const RAIN = {
+  fireLightMult: 0.85, // rain shrinks the fire's safe light
+  wolfSpeedMult: 0.9, // and slows the wolves in the mud
 };
 
 export const YIELDS = {
@@ -56,6 +65,15 @@ export const ALPHA = {
   attackRange: 34,
   attackCooldown: 0.9,
   score: 45, // bonus points for driving off the alpha
+};
+
+export const BEAR = {
+  speed: 85,
+  damage: 22,
+  hp: 150,
+  attackRange: 36,
+  attackCooldown: 1.4,
+  score: 80, // bonus points for driving off the bear
 };
 
 export const STAMINA = {

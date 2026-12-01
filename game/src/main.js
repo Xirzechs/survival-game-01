@@ -73,6 +73,8 @@ let lastTraps = 0;
 let lastLanterns = 0;
 let lastFish = 0;
 let lastAlpha = 0;
+let lastBears = 0;
+let lastAxe = false;
 
 function updateCamera() {
   // The zoom pivots on the screen centre, so the player is centred when the
@@ -107,6 +109,8 @@ function startGame() {
   lastLanterns = 0;
   lastFish = 0;
   lastAlpha = 0;
+  lastBears = 0;
+  lastAxe = false;
   announce('Day 1. Gather wood and stone before dark.');
   ensureAudio();
   sfx('pickup');
@@ -127,6 +131,8 @@ function restart() {
   lastLanterns = 0;
   lastFish = 0;
   lastAlpha = 0;
+  lastBears = 0;
+  lastAxe = false;
   announce('A new dawn. Gather wood and stone before dark.');
 }
 
@@ -160,6 +166,9 @@ function frame(now) {
     }
     if (ui.buildMenu && input.wasPressed('4') && canAfford(state, COSTS.lantern)) {
       state._build = 'lantern';
+    }
+    if (ui.buildMenu && input.wasPressed('5') && !state.axeUpgraded && canAfford(state, COSTS.axe)) {
+      state._build = 'axe';
     }
   }
   if (input.mouse.clicked) {
@@ -210,6 +219,8 @@ function frame(now) {
     if (state.lanterns.length > lastLanterns) sfx('lantern');
     if (state.inv.fish > lastFish) sfx('fish');
     if (state.alphaBeaten > lastAlpha) sfx('alpha');
+    if (state.bears.length > lastBears) sfx('bear');
+    if (state.axeUpgraded && !lastAxe) sfx('upgrade');
     const phase = phaseOf(state);
     if (phase !== lastPhase) {
       if (phase === 'night') sfx('night');
@@ -223,6 +234,8 @@ function frame(now) {
     lastLanterns = state.lanterns.length;
     lastFish = state.inv.fish;
     lastAlpha = state.alphaBeaten;
+    lastBears = state.bears.length;
+    lastAxe = state.axeUpgraded;
     if (events & EVENT_OVER) {
       ui.screen = 'over';
       ui.buildMenu = false;

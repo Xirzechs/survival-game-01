@@ -1,7 +1,7 @@
 // Emberfall: the objectives panel. One goal at a time, picked from what the
 // survivor still needs, so a new player always knows the next thing to do.
 import { COSTS } from './config.js';
-import { phaseOf, PHASE_NIGHT } from './world.js';
+import { phaseOf, canAfford, PHASE_NIGHT } from './world.js';
 
 /**
  * The current goal: { title, detail, done, total } — `done`/`total` are the
@@ -28,12 +28,28 @@ export function objectiveOf(state) {
       total: COSTS.shelter.wood,
     };
   }
+  if (!state.axeUpgraded && canAfford(state, COSTS.axe)) {
+    return {
+      title: 'Upgrade to a stone axe',
+      detail: 'Press B, then 5 — harder swings, faster gathering',
+      done: 0,
+      total: 1,
+    };
+  }
   if (phase !== PHASE_NIGHT) {
     return {
       title: 'Stock up for the night',
       detail: 'Gather berries and fish — eat with F when hunger falls',
       done: Math.min(inv.berry + inv.fish, 8),
       total: 8,
+    };
+  }
+  if (state.bears.length > 0) {
+    return {
+      title: `Survive night ${state.nights + 1} — the bear is here`,
+      detail: 'A bear lumbers through the firelight — kite it, swing when it closes in.',
+      done: state.bearBeaten,
+      total: Math.max(state.bearBeaten + 1, 1),
     };
   }
   return {
