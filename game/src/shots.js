@@ -2,8 +2,8 @@
 // rules forward from a fresh world, steered by a small autopilot that gathers,
 // builds and fights exactly as a player would, so every frame is what a short
 // game really looks like — and the same seed always gives the same frame.
-import { COSTS, PLAYER, WORLD } from './config.js';
-import { createWorld, resetWorld, stepWorld, phaseOf, canAfford, PHASE_NIGHT } from './world.js';
+import { COSTS, PLAYER, WORLD, POND, ALPHA, WOLF } from './config.js';
+import { createWorld, resetWorld, stepWorld, phaseOf, canAfford, PHASE_NIGHT, pushFloater } from './world.js';
 
 const STEP = 1 / 30;
 
@@ -77,16 +77,33 @@ function run(state, seconds, wantShelter) {
 }
 
 /** Put `n` wolves just outside the campfire light, as a real night shows them. */
-function ringWolves(state, n) {
+function ringWolves(state, n, withAlpha) {
   if (state.fires.length === 0) return;
   const fire = state.fires[0];
   while (state.wolves.length < n) {
     const a = (state.wolves.length / n) * Math.PI * 2 + 0.6;
+    const alpha = withAlpha && !state.wolves.some((w) => w.alpha);
+    const stats = alpha ? ALPHA : WOLF;
     state.wolves.push({
       x: fire.x + Math.cos(a) * 285,
       y: fire.y + Math.sin(a) * 285,
-      hp: 30, attackCd: 0, circleDir: 1, howled: false,
+      hp: stats.hp, attackCd: 0, circleDir: 1, howled: false,
+      alpha, speed: stats.speed, damage: stats.damage,
+      attackRange: stats.attackRange, attackCooldown: stats.attackCooldown,
+      phase: state.wolves.length * 1.7,
     });
+  }
+}
+
+/** A trap and a lantern staged beside the campfire, as a prepared camp shows. */
+function stageCamp(state) {
+  if (state.fires.length === 0) return;
+  const fire = state.fires[0];
+  if (state.traps.length === 0) {
+    state.traps.push({ x: fire.x - 150, y: fire.y + 90, armed: true });
+  }
+  if (state.lanterns.length === 0) {
+    state.lanterns.push({ x: fire.x + 150, y: fire.y - 70 });
   }
 }
 
@@ -99,14 +116,21 @@ export function stageShot(name, world) {
   if (name === 'night') {
     resetWorld(world, 7);
     run(world, 96, true); // through day and dusk into deep night
-    ringWolves(world, 3);
+    stageCamp(world);
+    ringWolves(world, 4, true); // three wolves and the alpha at the light's edge
+    // The survivor stands in the firelight, torch lit, mid-fight.
+    world.player.torchTime = 18;
+    if (world.wolves.length > 0) {
+      const w = world.wolves[0];
+      pushFloater(world, w.x, w.y - 30, '+15  Wolf driven off!', '#ffd94d');
+    }
     return { screen: 'play', buildMenu: false, zoom: 1 };
   }
   if (name === 'dusk') {
     resetWorld(world, 5);
     run(world, 58, true); // dusk, fire and shelter standing
     // Stage the camp as one scene: the survivor beside the fire, the shelter
-    // just behind it, the build menu open over it all.
+    // just behind it, a trap and a lantern on show, the build menu open.
     if (world.fires.length > 0) {
       const fire = world.fires[0];
       if (world.shelters.length > 0) {
@@ -115,13 +139,15 @@ export function stageShot(name, world) {
       }
       world.player.x = fire.x - 72;
       world.player.y = fire.y + 36;
+      stageCamp(world);
+      world.inv = { wood: 12, stone: 8, berry: 6, torch: 2, fish: 1 };
     }
     return { screen: 'play', buildMenu: true, zoom: 1 };
   }
   if (name === 'hud') {
     resetWorld(world, 11);
     run(world, 42, false); // a busy morning of gathering
-    world.inv = { wood: 24, stone: 18, berry: 12, torch: 3 };
+    world.inv = { wood: 24, stone: 18, berry: 12, torch: 3, fish: 2 };
     // Stand the survivor at a berry bush in the middle of the clearing, mid-harvest.
     // Any bush will do — a harvested one simply grows its berries back for the shot.
     let bush = null;
@@ -137,12 +163,17 @@ export function stageShot(name, world) {
       world.player.x = bush.x - 46;
       world.player.y = bush.y + 10;
       world.gather = { node: bush, progress: 0.3 };
+      pushFloater(world, bush.x, bush.y - 40, '+4 berries', '#b8e986');
     }
     return { screen: 'play', buildMenu: false, zoom: 1.5 };
   }
-  // 'day' and anything else: a morning harvest at a pine.
+  // 'day' and anything else: fishing at the pond's shore, rod in hand.
   resetWorld(world, 3);
   run(world, 20, false);
+  world.player.x = POND.x - POND.rx - 18;
+  world.player.y = POND.y + 6;
+  world.fishing = { progress: 1.4 };
+  world.inv.fish = 1;
   return { screen: 'play', buildMenu: false, zoom: 1 };
 }
 

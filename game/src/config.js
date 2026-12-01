@@ -23,6 +23,8 @@ export const COSTS = {
   fire: { wood: 5, stone: 3 },
   shelter: { wood: 8 },
   torch: { wood: 1 },
+  trap: { wood: 3, stone: 1 },
+  lantern: { wood: 2, stone: 2 },
 };
 
 export const YIELDS = {
@@ -35,6 +37,9 @@ export const FIRE_LIGHT = 265; // wolves will not cross inside this radius
 export const FIRE_WARMTH = 130; // standing this close to a fire heals at night
 export const TORCH_LIGHT = 155;
 export const TORCH_TIME = 30; // seconds one lit torch burns
+export const LANTERN_LIGHT = 205; // a hung lantern's safe radius, forever
+export const TRAP_DAMAGE = 35; // what a spike trap deals to one wolf
+export const TRAP_RADIUS = 30; // how close a wolf must step to spring it
 
 export const WOLF = {
   speed: 128,
@@ -43,6 +48,26 @@ export const WOLF = {
   attackRange: 30,
   attackCooldown: 1.0,
 };
+
+export const ALPHA = {
+  speed: 142,
+  damage: 16,
+  hp: 90,
+  attackRange: 34,
+  attackCooldown: 0.9,
+  score: 45, // bonus points for driving off the alpha
+};
+
+export const STAMINA = {
+  max: 100,
+  sprintMult: 1.55, // how much faster sprinting is
+  drain: 22, // per second while sprinting
+  regen: 12, // per second while not sprinting
+};
+
+export const POND = { x: 2050, y: 1380, rx: 190, ry: 120 }; // the fishing pond
+export const FISH_TIME = 2.2; // seconds of holding E at the pond to catch one
+export const FISH_FOOD = 40; // hunger restored by eating a caught fish
 
 export const HUNGER_DRAIN = 0.3; // hunger points lost per second
 export const HUNGER_DRAIN_FIRE = 0.2; // slower while warm by a fire

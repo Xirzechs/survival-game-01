@@ -38,16 +38,41 @@ const state = createWorld(SEED);
 const ui = {
   screen: 'title', // title | play | over
   buildMenu: false,
+  paused: false,
   zoom: 1,
   time: 0,
   cam: { x: 0, y: 0 },
+  best: 0,
+  isBest: false,
 };
+
+function loadBest() {
+  try {
+    return Number(window.localStorage.getItem('emberfall-best') || '0') || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveBest(score) {
+  try {
+    window.localStorage.setItem('emberfall-best', String(score));
+  } catch {
+    // A best score is garnish; storage failing must never break the game.
+  }
+}
+
+ui.best = loadBest();
 
 let moveTarget = null; // world point a mouse click is walking the survivor to
 let lastGathered = 0;
 let lastBuilt = 0;
 let lastHp = state.player.hp;
 let lastPhase = phaseOf(state);
+let lastTraps = 0;
+let lastLanterns = 0;
+let lastFish = 0;
+let lastAlpha = 0;
 
 function updateCamera() {
   // The zoom pivots on the screen centre, so the player is centred when the
@@ -72,10 +97,16 @@ function startGame() {
   resetWorld(state, SEED);
   ui.screen = 'play';
   ui.buildMenu = false;
+  ui.paused = false;
+  ui.isBest = false;
   lastGathered = 0;
   lastBuilt = 0;
   lastHp = state.player.hp;
   lastPhase = phaseOf(state);
+  lastTraps = 0;
+  lastLanterns = 0;
+  lastFish = 0;
+  lastAlpha = 0;
   announce('Day 1. Gather wood and stone before dark.');
   ensureAudio();
   sfx('pickup');
@@ -85,11 +116,17 @@ function restart() {
   resetWorld(state, SEED);
   ui.screen = 'play';
   ui.buildMenu = false;
+  ui.paused = false;
+  ui.isBest = false;
   moveTarget = null;
   lastGathered = 0;
   lastBuilt = 0;
   lastHp = state.player.hp;
   lastPhase = phaseOf(state);
+  lastTraps = 0;
+  lastLanterns = 0;
+  lastFish = 0;
+  lastAlpha = 0;
   announce('A new dawn. Gather wood and stone before dark.');
 }
 
@@ -106,7 +143,11 @@ function frame(now) {
     const muted = toggleMute();
     announce(muted ? 'Sound off.' : 'Sound on.');
   }
-  if (ui.screen === 'play') {
+  if (input.wasPressed('p') && ui.screen === 'play') {
+    ui.paused = !ui.paused;
+    announce(ui.paused ? 'Paused. Press P to keep surviving.' : 'Back to the clearing.');
+  }
+  if (ui.screen === 'play' && !ui.paused) {
     if (input.wasPressed('b')) ui.buildMenu = !ui.buildMenu;
     if (ui.buildMenu && input.wasPressed('1') && canAfford(state, COSTS.fire)) {
       state._build = 'fire';
@@ -114,10 +155,16 @@ function frame(now) {
     if (ui.buildMenu && input.wasPressed('2') && canAfford(state, COSTS.shelter)) {
       state._build = 'shelter';
     }
+    if (ui.buildMenu && input.wasPressed('3') && canAfford(state, COSTS.trap)) {
+      state._build = 'trap';
+    }
+    if (ui.buildMenu && input.wasPressed('4') && canAfford(state, COSTS.lantern)) {
+      state._build = 'lantern';
+    }
   }
   if (input.mouse.clicked) {
     if (ui.screen === 'title') startGame();
-    else if (ui.screen === 'play') {
+    else if (ui.screen === 'play' && !ui.paused) {
       // A click walks the survivor there; a click close by swings the axe.
       const wx = input.mouse.x / ui.zoom + ui.cam.x;
       const wy = input.mouse.y / ui.zoom + ui.cam.y;
@@ -140,8 +187,8 @@ function frame(now) {
   }
   if (wish.mx !== 0 || wish.my !== 0) moveTarget = null;
 
-  // --- step the world ---
-  if (ui.screen === 'play') {
+  // --- step the world (frozen while paused) ---
+  if (ui.screen === 'play' && !ui.paused) {
     const stepInput = {
       mx: wish.mx,
       my: wish.my,
@@ -150,6 +197,7 @@ function frame(now) {
       attack: input.wasPressed(' ') || state._attack === true,
       torch: input.wasPressed('t'),
       build: state._build || null,
+      sprint: input.held('shift'),
     };
     state._build = null;
     state._attack = false;
@@ -158,6 +206,10 @@ function frame(now) {
     if (state.gathered > lastGathered) sfx('chop');
     if (state.built > lastBuilt) sfx('build');
     if (state.player.hp < lastHp) sfx('hurt');
+    if (state.traps.length < lastTraps) sfx('trap');
+    if (state.lanterns.length > lastLanterns) sfx('lantern');
+    if (state.inv.fish > lastFish) sfx('fish');
+    if (state.alphaBeaten > lastAlpha) sfx('alpha');
     const phase = phaseOf(state);
     if (phase !== lastPhase) {
       if (phase === 'night') sfx('night');
@@ -167,11 +219,21 @@ function frame(now) {
     lastBuilt = state.built;
     lastHp = state.player.hp;
     lastPhase = phase;
+    lastTraps = state.traps.length;
+    lastLanterns = state.lanterns.length;
+    lastFish = state.inv.fish;
+    lastAlpha = state.alphaBeaten;
     if (events & EVENT_OVER) {
       ui.screen = 'over';
       ui.buildMenu = false;
+      const finalScore = scoreOf(state);
+      ui.isBest = finalScore > ui.best;
+      if (ui.isBest) {
+        ui.best = finalScore;
+        saveBest(finalScore);
+      }
       sfx('over');
-      announce(`The night took you. Final score ${scoreOf(state)}. Press R to try again.`);
+      announce(`The night took you. Final score ${finalScore}. Press R to try again.`);
     }
   }
 
